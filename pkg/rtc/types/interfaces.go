@@ -1,3 +1,8 @@
+//go:build legacy
+
+// 说明：此文件依赖尚未提交的 SFU 转发实现(Forwarder/sequencer/connectionquality)，
+// 当前以 -tags legacy 方式保留，默认编译不参与构建。
+
 package types
 
 import (

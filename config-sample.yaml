@@ -1,0 +1,34 @@
+# TCLive 配置样例
+# 用法：tc-server --config config.yaml
+# 命令行参数（--bind/--port/--keys/--node-ip/--udp-port/--tcp-port/--dev）优先级高于本文件
+
+port: 7880
+bind_addresses:
+  - ":7880"
+environment: dev
+
+# 接口鉴权：key -> secret，配置后 WHIP/WHEP 必须带 token，REST 接口必须带 X-API-Key
+keys:
+  devkey: devsecret-please-change
+
+region: cn-beijing
+development: true
+
+rtc:
+  # 单 UDP 端口模式，云主机安全组只需放开这一个端口
+  udp_port: 7882
+  # TCP 回退端口，弱网/防火墙环境建议保留
+  tcp_port: 7881
+  # 对外通告的 IP，部署在云主机/容器里必须填公网 IP
+  node_ip: 127.0.0.1
+  # 公网部署可加 STUN，内网可留空
+  stun_servers: []
+
+room:
+  auto_create: true
+  # 空房间回收时间（秒）
+  empty_timeout: 300
+  max_participants: 100
+
+logging:
+  level: info

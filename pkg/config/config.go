@@ -54,7 +54,7 @@ type Config struct {
 	Video          VideoConfig         `yaml:"video,omitempty"`
 	Room           RoomConfig          `yaml:"room,omitempty"`
 	TURN           TURNConfig          `yaml:"turn,omitempty"`
-	Ingress        IngressConifg       `yaml:"ingress,omitempty"`
+	Ingress        IngressConfig       `yaml:"ingress,omitempty"`
 	WebHook        WebHookConfig       `yaml:"webhook,omitempty"`
 	NodeSelector   NodeSelectorConfig  `yaml:"node_selector,omitempty"`
 	KeyFile        string              `yaml:"key_file,omitempty"`
@@ -70,7 +70,7 @@ type Config struct {
 }
 
 type RTCConfig struct {
-	rtcconfig.RTCConfig `yaml:"-"`
+	rtcconfig.RTCConfig `yaml:",inline"`
 
 	TURNServers []TURNServer `yaml:"turn_servers,omitempty"`
 

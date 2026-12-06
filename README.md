@@ -1,3 +1,18 @@
+## 快速开始
+
+本仓库已实现可用的直播推流链路（WHIP 推流 + WHEP 播放），详见 [docs/直播推流.md](docs/直播推流.md)。
+
+```bash
+go build -o bin/tc-server ./cmd/server && ./bin/tc-server -dev
+# 推流页 http://127.0.0.1:7880/publish.html
+# 播放页 http://127.0.0.1:7880/play.html
+# ffmpeg 推流
+ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 50 \
+  -f whip "http://127.0.0.1:7880/whip/publish?room=demo&identity=ffmpeg"
+```
+
+以下为音视频基础概念速查。
+
 ## RED
 音视频开发中的"RED":
 它通常指的是一种压缩算法，即"Redundant Audio Data"（冗余音频数据）。RED是一种用于音频数据传输的编码方案，旨在减少网络传输中的数据量和带宽需求。

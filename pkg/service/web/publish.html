@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TC Live · 推流</title>
+<style>
+  :root { --bg:#f6f8fb; --card:#fff; --text:#1c2430; --muted:#6b7888; --line:#e6ebf2; --brand:#2f6bff; --ok:#12a150; --err:#e5484d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background: radial-gradient(1200px 600px at 10% -10%, #e9f0ff 0%, var(--bg) 55%); color:var(--text);
+    min-height:100vh; padding:28px 20px 48px; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px;
+    box-shadow:0 1px 2px rgba(20,40,80,.04),0 8px 24px rgba(20,40,80,.04); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  label { font-size:13px; color:var(--muted); }
+  input[type=text] { border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:13px;
+    min-width:180px; color:var(--text); background:#fbfcfe; outline:none; }
+  input[type=text]:focus { border-color: var(--brand); background:#fff; }
+  button { background:var(--brand); color:#fff; border:0; border-radius:10px; padding:9px 16px;
+    font-size:13px; cursor:pointer; }
+  button.ghost { background:#eef3ff; color:var(--brand); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #preview { width:100%; border-radius:12px; background:#0f1725; aspect-ratio:16/9; object-fit:contain; }
+  .stats { display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:10px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#c7d0dc; margin-right:6px; }
+  .dot.live { background: var(--ok); }
+  .dot.err { background: var(--err); }
+  .tip { font-size:12px; color:var(--muted); line-height:1.7; margin-top:12px; }
+  code { font-family: ui-monospace, Consolas, monospace; background:#f2f5fa; padding:1px 5px; border-radius:5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>浏览器推流</h1>
+  <div class="sub">基于 WHIP 协议，OBS 30+、ffmpeg 6+ 也可以用同样的地址推流。</div>
+
+  <div class="card">
+    <div class="row">
+      <label>房间</label><input type="text" id="room" value="demo" />
+      <label>身份</label><input type="text" id="identity" value="host" />
+      <label>Token</label><input type="text" id="token" placeholder="服务端开启鉴权时填写" style="min-width:220px" />
+    </div>
+    <div class="row">
+      <button id="start">开始推流</button>
+      <button id="screen" class="ghost">共享屏幕</button>
+      <button id="stop" class="ghost" disabled>停止</button>
+    </div>
+
+    <video id="preview" autoplay muted playsinline></video>
+
+    <div class="stats">
+      <span><span class="dot" id="dot"></span><span id="state">未开始</span></span>
+      <span id="duration">00:00</span>
+      <span id="bitrate">— kbps</span>
+      <span id="resolution">—</span>
+    </div>
+    <div class="tip" id="tip"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let pc = null, stream = null, sessionUrl = null, timer = null, startedAt = 0, lastBytes = 0, lastTs = 0;
+
+function setState(text, cls) {
+  $('state').textContent = text;
+  $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+}
+
+async function getMedia(screen) {
+  if (screen) {
+    return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false });
+  }
+  return navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    audio: { echoCancellation: true, noiseSuppression: true }
+  });
+}
+
+async function start(screen) {
+  const room = $('room').value.trim();
+  const identity = $('identity').value.trim() || 'host';
+  const token = $('token').value.trim();
+  if (!room) { setState('请填写房间名', 'err'); return; }
+
+  $('start').disabled = true; $('screen').disabled = true;
+  setState('正在打开采集设备…');
+
+  try {
+    stream = await getMedia(screen);
+  } catch (e) {
+    setState('采集失败：' + e.message, 'err');
+    $('start').disabled = false; $('screen').disabled = false;
+    return;
+  }
+  $('preview').srcObject = stream;
+
+  pc = new RTCPeerConnection({ iceServers: [] });
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') setState('推流中', 'live');
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+      if (pc.connectionState !== 'closed') setState('连接中断：' + pc.connectionState, 'err');
+    }
+  };
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+
+  let url = '/whip/publish?room=' + encodeURIComponent(room) + '&identity=' + encodeURIComponent(identity);
+  if (token) url += '&token=' + encodeURIComponent(token);
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: offer.sdp
+    });
+  } catch (e) {
+    setState('请求服务端失败：' + e.message, 'err');
+    cleanup();
+    return;
+  }
+
+  if (res.status !== 201) {
+    const msg = await res.text();
+    setState('服务端拒绝：' + msg, 'err');
+    cleanup();
+    return;
+  }
+
+  sessionUrl = res.headers.get('Location');
+  const answer = { type: 'answer', sdp: await res.text() };
+  await pc.setRemoteDescription(answer);
+
+  setState('推流中', 'live');
+  $('stop').disabled = false;
+  $('tip').innerHTML = '推流地址：<code>' + location.origin + url + '</code>';
+
+  startedAt = Date.now();
+  lastBytes = 0; lastTs = Date.now();
+  timer = setInterval(async () => {
+    const s = (Date.now() - startedAt) / 1000;
+    $('duration').textContent =
+      String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const track = stream && stream.getVideoTracks()[0];
+    if (track) {
+      const st = track.getSettings();
+      if (st.width) $('resolution').textContent = st.width + '×' + st.height;
+    }
+    if (pc && pc.getStats) {
+      const stats = await pc.getStats();
+      stats.forEach(r => {
+        if (r.type === 'outbound-rtp' && r.kind === 'video' && r.bytesSent) {
+          const now = r.timestamp;
+          if (lastBytes && now > lastTs) {
+            const kbps = Math.round((r.bytesSent - lastBytes) * 8 / (now - lastTs));
+            $('bitrate').textContent = kbps + ' kbps';
+          }
+          lastBytes = r.bytesSent; lastTs = now;
+        }
+      });
+    }
+  }, 1000);
+}
+
+function cleanup() {
+  if (timer) clearInterval(timer), timer = null;
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('preview').srcObject = null;
+  $('start').disabled = false; $('screen').disabled = false; $('stop').disabled = true;
+  $('bitrate').textContent = '—'; $('resolution').textContent = '—'; $('duration').textContent = '00:00';
+}
+
+async function stop() {
+  if (sessionUrl) {
+    try { await fetch(sessionUrl, { method: 'DELETE' }); } catch (e) {}
+    sessionUrl = null;
+  }
+  cleanup();
+  setState('已停止');
+}
+
+$('start').onclick = () => start(false);
+$('screen').onclick = () => start(true);
+$('stop').onclick = stop;
+</script>
+</body>
+</html>

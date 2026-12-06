@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/liuhailove/tc-base-go/protocol/auth"
-	"github.com/liuhailove/tc-base-go/protocol/logger"
 	"github.com/liuhailove/tc-base-go/protocol/tc"
 )
 
@@ -51,7 +49,7 @@ type ParticipantInit struct {
 	// Client 客户端信息
 	Client *tc.ClientInfo
 	// Grants 授权
-	Grants *auth.ClaimsGrants
+	Grants *auth.ClaimGrants
 	// Region 地区
 	Region string
 	// AdaptiveStream 自适应流
@@ -128,18 +126,9 @@ type MessageRouter interface {
 	WriteRoomRTC(ctx context.Context, roomName tc.RoomName, msg *tc.RTCNodeMessage) error
 }
 
-// CreateRouter 创建路由
-func CreateRouter(config *config.Config, rc redis.UniversalClient, node LocalNode, signalClient SignalClient) Router {
-	lr := NewLocalRouter(node, signalClient)
-
-	if rc != nil {
-		return NewRedisRouter(config, lr, rc)
-	}
-
-	// 本地路由和存储
-	logger.Infow("using single-node routing")
-	return lr
-}
+// 说明：多节点路由（LocalRouter / RedisRouter / SignalClient）尚未实现，
+// 当前版本以单节点方式运行，房间状态全部保存在 pkg/rtc.RoomManager 内存中，
+// 因此这里不再暴露 CreateRouter 入口，等路由层补齐后再恢复。
 
 // ToStartSession 开启会话
 func (pi *ParticipantInit) ToStartSession(roomName tc.RoomName, connectID tc.ConnectionID) (*tc.StartSession, error) {

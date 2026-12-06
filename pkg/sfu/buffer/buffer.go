@@ -1,10 +1,11 @@
 package buffer
 
 import (
-	"github.com/gammazero/deque"
+	"io"
 	"sync"
 	"time"
 
+	"github.com/gammazero/deque"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v3"
@@ -127,4 +128,59 @@ func (b *Buffer) SetLogger(logger logger.Logger) {
 	if b.rtpStats != nil {
 		b.rtpStats.SetLogger(b.logger)
 	}
+}
+
+// OnClose 注册关闭回调，Factory 依赖它把 buffer 从缓存中摘除
+func (b *Buffer) OnClose(fn func()) {
+	b.Lock()
+	b.onClose = fn
+	b.Unlock()
+}
+
+// Write 写入一个RTP包，满足 io.ReadWriteCloser
+func (b *Buffer) Write(pkt []byte) (int, error) {
+	if b.closed.Load() {
+		return 0, io.EOF
+	}
+	b.Lock()
+	b.pPackets = append(b.pPackets, pendingPacket{
+		arrivalTime: time.Now(),
+		packet:      append([]byte(nil), pkt...),
+	})
+	b.Unlock()
+	return len(pkt), nil
+}
+
+// Read 读取一个RTP包，满足 io.ReadWriteCloser
+func (b *Buffer) Read(buf []byte) (int, error) {
+	for {
+		if b.closed.Load() {
+			return 0, io.EOF
+		}
+		b.Lock()
+		if len(b.pPackets) > 0 {
+			p := b.pPackets[0]
+			b.pPackets = b.pPackets[1:]
+			n := copy(buf, p.packet)
+			b.Unlock()
+			return n, nil
+		}
+		b.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Close 关闭buffer，满足 io.ReadWriteCloser
+func (b *Buffer) Close() error {
+	var fn func()
+	b.closeOnce.Do(func() {
+		b.closed.Store(true)
+		b.Lock()
+		fn = b.onClose
+		b.Unlock()
+	})
+	if fn != nil {
+		fn()
+	}
+	return nil
 }
